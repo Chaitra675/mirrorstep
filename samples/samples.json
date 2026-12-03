@@ -1,0 +1,47 @@
+[
+  {
+    "name": "Expand (2x + 3)²",
+    "problem_text": "Expand (2x + 3)²",
+    "mode": "chain",
+    "start": "(2x+3)^2",
+    "params": {},
+    "steps": ["(2x+3)^2 = (2x)^2 + 3^2", "= 4x^2 + 9"],
+    "corrected_steps": ["(2x+3)^2 = (2x)^2 + 2*2x*3 + 3^2", "= 4x^2 + 12x + 9"]
+  },
+  {
+    "name": "Solve x² − 7x + 10 = 0",
+    "problem_text": "Solve by factorisation: x² − 7x + 10 = 0",
+    "mode": "solve",
+    "start": "x^2 - 7x + 10 = 0",
+    "params": {},
+    "steps": ["x^2 - 5x - 2x + 10 = 0", "x(x-5) - 2(x-5) = 0", "(x-2)(x-5) = 0", "x = -2, x = -5"],
+    "corrected_steps": ["x^2 - 5x - 2x + 10 = 0", "x(x-5) - 2(x-5) = 0", "(x-2)(x-5) = 0", "x = 2, x = 5"]
+  },
+  {
+    "name": "Solve 3x + 7 = 22",
+    "problem_text": "Solve 3x + 7 = 22",
+    "mode": "solve",
+    "start": "3x + 7 = 22",
+    "params": {},
+    "steps": ["3x = 22 + 7", "3x = 29", "x = 29/3"],
+    "corrected_steps": ["3x = 22 - 7", "3x = 15", "x = 5"]
+  },
+  {
+    "name": "10th term of AP 3, 7, 11, …",
+    "problem_text": "Find the 10th term of the AP 3, 7, 11, …",
+    "mode": "chain",
+    "start": "3 + (10-1)*4",
+    "params": {"topic": "ap_nth_term", "a": 3, "d": 4, "n": 10},
+    "steps": ["a_10 = 3 + 10*4", "= 3 + 40", "= 43"],
+    "corrected_steps": ["a_10 = 3 + (10-1)*4", "= 3 + 36", "= 39"]
+  },
+  {
+    "name": "Quadratic formula: 2x² − 7x + 3 = 0",
+    "problem_text": "Solve 2x² − 7x + 3 = 0 using the quadratic formula",
+    "mode": "solve",
+    "start": "2x^2 - 7x + 3 = 0",
+    "params": {},
+    "steps": ["x = (7 ± sqrt(49 - 24))/2", "x = (7 ± 5)/2", "x = 6, 1"],
+    "corrected_steps": ["x = (7 ± sqrt(49 - 24))/4", "x = (7 ± 5)/4", "x = 3, 1/2"]
+  }
+]

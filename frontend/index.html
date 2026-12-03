@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MirrorStep: find the step where your maths broke</title>
+<meta name="description" content="Snap your maths working. MirrorStep finds the one line where it broke and helps you fix it yourself, without handing you the answer.">
+<meta name="theme-color" content="#1F3A93">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23FBFCFE'/%3E%3Cpath d='M10 22h44M10 34h44M10 46h44' stroke='%23D3E0F3' stroke-width='3'/%3E%3Cellipse cx='33' cy='34' rx='20' ry='9' fill='none' stroke='%23C8102E' stroke-width='4' transform='rotate(-6 33 34)'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;500;600;700&family=Kalam:wght@400;700&family=Noto+Sans+Kannada:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #FBFCFE; --rule: #D3E0F3; --ink: #1F3A93; --pen: #C8102E; --green: #1C7C54;
+    --slate: #1C2433; --muted: #5B6678; --line: #E3E8F1; --bg: #EEF2F8; --white: #fff;
+    --ui: "Hind", "Noto Sans Kannada", system-ui, sans-serif;
+    --hand: "Kalam", "Hind", cursive;
+    --row: 44px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: var(--ui); color: var(--slate); background: var(--bg); font-size: 16px; line-height: 1.5; }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
+  [hidden] { display: none !important; }
+  .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+
+  /* ---------- top bar ---------- */
+  .bar { display:flex; align-items:center; gap:16px; padding: 12px clamp(16px, 3vw, 32px); background: var(--white); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  .brand { display:flex; align-items:center; gap:10px; text-decoration:none; color: var(--slate); }
+  .brand svg { width: 30px; height: 30px; flex: none; }
+  .brand b { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+  .brand span { color: var(--muted); font-size: 14px; display:none; }
+  @media (min-width: 900px) { .brand span { display:inline; } }
+  .bar .spacer { flex: 1; }
+  .control { display:flex; align-items:center; gap:8px; font-size: 14px; color: var(--muted); }
+  .control select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 28px 6px 10px; background: var(--white); color: var(--slate); appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%235B6678' stroke-width='1.6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position: right 9px center; }
+  .control select:disabled { opacity: .55; }
+  .switch { display:flex; align-items:center; gap:8px; font-size:14px; color: var(--muted); cursor:pointer; }
+  .switch input { width: 34px; height: 20px; appearance:none; background: #CBD3E1; border-radius: 20px; position:relative; cursor:pointer; transition: background .2s; }
+  .switch input::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition: transform .2s; }
+  .switch input:checked { background: var(--ink); }
+  .switch input:checked::after { transform: translateX(14px); }
+
+  /* ---------- layout ---------- */
+  main { display:grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: clamp(16px, 2vw, 28px);
+         padding: clamp(16px, 2.5vw, 28px); max-width: 1320px; margin: 0 auto; align-items: start; }
+  @media (max-width: 880px) { main { grid-template-columns: minmax(0, 1fr); } }
+
+  /* ---------- the notebook page ---------- */
+  .page { background: var(--paper); border-radius: 4px 14px 14px 4px; box-shadow: 0 1px 0 #DCE3EE, 0 12px 32px -18px rgba(31,58,147,.35);
+          position: relative; overflow: hidden; min-height: 520px; display:flex; flex-direction:column; }
+  .page::before { content:""; position:absolute; left: 56px; top:0; bottom:0; width: 2px; background: rgba(200,16,46,.45); }
+  .page-head { padding: 18px 20px 6px 72px; position: relative; }
+  .page-head h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .page-head p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+  .question { font-family: var(--hand); color: var(--ink); font-size: 20px; margin: 6px 0 0; }
+
+  /* upload state */
+  .drop { margin: 14px 20px 20px 72px; border: 2px dashed #B7C6E4; border-radius: 14px; background: rgba(255,255,255,.7);
+          padding: 28px 20px; text-align:center; cursor:pointer; transition: border-color .15s, background .15s; display:block; }
+  .drop:hover, .drop.drag { border-color: var(--ink); background: #fff; }
+  .drop svg { width: 44px; height: 44px; color: var(--ink); }
+  .drop strong { display:block; font-size: 18px; margin-top: 8px; }
+  .drop small { color: var(--muted); font-size: 14px; }
+  .drop input { position:absolute; opacity:0; width:1px; height:1px; }
+  .try { margin: 0 20px 22px 72px; }
+  .try p { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { border: 1px solid #C9D5EA; background: #fff; border-radius: 999px; padding: 6px 14px; cursor:pointer; font-size: 15px; color: var(--ink); font-family: var(--hand); }
+  .chip:hover { border-color: var(--ink); }
+
+  /* photo strip */
+  .photo { margin: 8px 20px 6px 72px; border-radius: 10px; background: #E9EEF6; padding: 8px; display:none; }
+  .photo .frame { position:relative; display:block; width: fit-content; max-width:100%; margin: 0 auto; }
+  .photo img { display:block; max-width:100%; max-height: 260px; width:auto; height:auto; border-radius:6px; cursor: zoom-in; }
+  .photo.big img { max-height: none; cursor: zoom-out; }
+  .photo .hint { font-size: 12px; color: var(--muted); text-align:center; margin-top: 4px; }
+  .box { position:absolute; border-radius: 10px; pointer-events:none; }
+  .box.ok { box-shadow: inset 0 0 0 2px rgba(28,124,84,.55); }
+  .box.bad { box-shadow: inset 0 0 0 3px var(--pen), 0 0 0 4px rgba(200,16,46,.18); }
+
+  /* ruled lines */
+  .lines { position: relative; margin-top: 6px; padding-bottom: var(--row);
+           background-image: repeating-linear-gradient(to bottom, transparent 0 calc(var(--row) - 1px), var(--rule) calc(var(--row) - 1px) var(--row)); }
+  .ln { position:relative; display:flex; align-items:center; height: var(--row); padding-left: 72px; padding-right: 16px; }
+  .ln .mark { position:absolute; left: 0; width: 56px; text-align:center; font-family: var(--hand); font-size: 22px; color: var(--pen); }
+  .ln .num { position:absolute; left: 8px; font-size: 12px; color: #9AA6BA; }
+  .ln input, .ln .txt { flex:1; min-width: 0; border:0; background: transparent; font-family: var(--hand); font-size: 24px; color: var(--ink); padding: 0 4px; height: 36px; }
+  .ln .txt { display:flex; align-items:center; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; }
+  .ln input:focus { background: rgba(31,58,147,.06); outline: none; border-radius: 6px; }
+  .ln .del { border:0; background:none; color:#A9B3C4; cursor:pointer; font-size:20px; padding: 0 4px; visibility:hidden; }
+  .ln:hover .del, .ln input:focus + .del { visibility: visible; }
+  .ln .tag { font-size: 12px; color: var(--green); margin-left: 8px; white-space: nowrap; font-family: var(--ui); }
+  .ln.fixed .txt { color: var(--green); }
+  .ink { position: relative; display:inline-block; max-width: 100%; }
+  .ring { position:absolute; left: -14px; right: -16px; top: -6px; bottom: -8px; width: calc(100% + 30px); height: calc(100% + 14px); pointer-events:none; overflow: visible; }
+  .ring path { fill:none; stroke: var(--pen); stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 1600; stroke-dashoffset: 1600; animation: draw .9s ease-out .15s forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+
+  .page-actions { display:flex; gap:10px; flex-wrap: wrap; align-items:center; margin: 4px 20px 22px 72px; }
+  .btn { border:0; border-radius: 10px; padding: 11px 18px; font-weight: 600; cursor:pointer; background: var(--ink); color: #fff; font-size: 16px; }
+  .btn:hover { background: #18307C; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.quiet { background: transparent; color: var(--ink); border: 1px solid #C9D5EA; font-weight: 500; }
+  .btn.quiet:hover { border-color: var(--ink); background: #fff; }
+  .note { font-size: 14px; color: var(--muted); margin: 0 20px 10px 72px; }
+  .alert { margin: 10px 20px 0 72px; padding: 10px 12px; border-radius: 10px; background: #FDECEF; color: #8A0F22; font-size: 14px; display:none; }
+  .alert.show { display:block; }
+
+  .sheet { position: relative; }
+  .stamp { position:absolute; right: 18px; bottom: 8px; transform: rotate(-9deg) scale(.4); opacity: 0; pointer-events:none;
+           border: 3px solid var(--pen); color: var(--pen); border-radius: 10px; padding: 6px 14px; font-family: var(--hand); font-weight: 700; font-size: 24px;
+           background: rgba(251,252,254,.85); transition: transform .35s cubic-bezier(.2,1.6,.4,1), opacity .2s; }
+  .stamp.show { transform: rotate(-9deg) scale(1); opacity: .92; }
+
+  /* teacher view */
+  details.teacher { margin: 0 20px 20px 72px; font-size: 14px; border: 1px dashed #C9D5EA; border-radius: 10px; padding: 8px 12px; background: #fff; display:none; }
+  details.teacher.on { display:block; }
+  details.teacher summary { cursor:pointer; color: var(--muted); }
+  details.teacher dl { display:grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0 2px; }
+  details.teacher dt { color: var(--muted); }
+  details.teacher dd { margin:0; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+
+  /* ---------- tutor conversation ---------- */
+  .tutor { background: var(--white); border-radius: 14px; border: 1px solid var(--line); display:flex; flex-direction:column;
+           height: calc(100vh - 110px); min-height: 520px; position: sticky; top: 76px; }
+  @media (max-width: 880px) { .tutor { position: static; height: auto; min-height: 460px; } }
+  .tutor-head { display:flex; align-items:center; justify-content: space-between; gap: 12px; padding: 16px 18px 10px; border-bottom: 1px solid var(--line); }
+  .tutor-head h2 { margin:0; font-size: 18px; font-weight: 600; }
+  .hints { display:flex; align-items:center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .hints .dots { display:flex; gap:4px; }
+  .hints i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #C9D5EA; }
+  .hints i.on { background: var(--pen); border-color: var(--pen); }
+
+  .msgs { flex:1; overflow-y:auto; padding: 18px; display:flex; flex-direction:column; gap: 12px; scroll-behavior: smooth; }
+  .msg { max-width: 86%; padding: 11px 15px; border-radius: 16px; white-space: pre-wrap; line-height: 1.5; font-size: 16px; overflow-wrap: anywhere; }
+  .msg.tutor-msg { background: #F1F4FA; align-self: flex-start; border-bottom-left-radius: 4px; }
+  .msg.me { background: var(--ink); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; font-family: var(--hand); font-size: 19px; line-height: 1.35; }
+  .msg.err { background: #FDECEF; color: #8A0F22; align-self: stretch; max-width: 100%; font-size: 15px; }
+  .typing { align-self:flex-start; background:#F1F4FA; border-radius:16px; padding:14px 16px; display:flex; gap:5px; }
+  .typing span { width:7px; height:7px; border-radius:50%; background:#8D9CC0; animation: blink 1.2s infinite; }
+  .typing span:nth-child(2) { animation-delay:.2s } .typing span:nth-child(3) { animation-delay:.4s }
+  @keyframes blink { 0%,80%,100% { opacity:.25 } 40% { opacity:1 } }
+
+  .how { margin: auto 0; padding: 8px 6px; }
+  .how h3 { font-size: 20px; margin: 0 0 14px; font-weight: 600; }
+  .how ol { list-style: none; margin: 0; padding: 0; display:grid; gap: 14px; counter-reset: s; }
+  .how li { display:grid; grid-template-columns: 34px 1fr; gap: 12px; align-items:start; counter-increment: s; }
+  .how li::before { content: counter(s); width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--pen); color: var(--pen);
+                    display:grid; place-items:center; font-family: var(--hand); font-weight: 700; font-size: 17px; }
+  .how b { display:block; font-weight: 600; }
+  .how span { color: var(--muted); font-size: 15px; }
+
+  .composer { border-top: 1px solid var(--line); padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); }
+  .quick { display:flex; gap:8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .quick button { border: 1px solid #C9D5EA; background: #fff; border-radius: 999px; padding: 5px 12px; font-size: 14px; cursor:pointer; color: var(--slate); }
+  .quick button:hover { border-color: var(--ink); }
+  .row { display:flex; gap:8px; }
+  .row input { flex:1; min-width:0; border: 1px solid #C9D5EA; border-radius: 12px; padding: 11px 14px; font-family: var(--hand); font-size: 19px; color: var(--ink); background: #fff; }
+  .row input::placeholder { font-family: var(--ui); font-size: 15px; color: #8C97AB; }
+  .row input:disabled { background: #F5F7FB; }
+  @media (max-width: 880px) { .msgs { max-height: 62vh; min-height: 280px; } .page { min-height: 0; } }
+
+  @media (max-width: 520px) {
+    .page::before { left: 40px; }
+    .page-head, .drop, .try, .photo, .page-actions, .note, .alert, details.teacher { margin-left: 52px; }
+    .page-head { padding-left: 52px; margin-left: 0; }
+    .ln { padding-left: 52px; } .ln .mark { width: 40px; }
+    .ln input, .ln .txt { font-size: 21px; }
+    .msg { max-width: 92%; }
+    .control > span:first-child { display:none; }
+    .switch span { font-size: 12px; }
+    .bar { gap: 8px; padding-left: 12px; padding-right: 12px; }
+    .brand b { font-size: 18px; } .brand svg { width: 26px; height: 26px; }
+    .control select { padding: 5px 24px 5px 8px; font-size: 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0s !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/" aria-label="MirrorStep home">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#EEF2F8"/><path d="M10 22h44M10 34h44M10 46h44" stroke="#C9D5EA" stroke-width="3"/><ellipse cx="33" cy="34" rx="20" ry="9" fill="none" stroke="#C8102E" stroke-width="4" transform="rotate(-6 33 34)"/></svg>
+    <b>MirrorStep</b><span>Find the step where your maths broke</span>
+  </a>
+  <div class="spacer"></div>
+  <label class="control" title="Pick before you press Check. New tutor messages are translated.">
+    <span>Language</span>
+    <select id="lang" aria-label="Tutor language">
+      <option value="en">English</option><option value="kn">ಕನ್ನಡ</option><option value="hi">हिन्दी</option>
+      <option value="ta">தமிழ்</option><option value="te">తెలుగు</option><option value="ml">മലയാളം</option>
+    </select>
+  </label>
+  <label class="switch"><input type="checkbox" id="teacherToggle" aria-label="Teacher view"> <span>Teacher</span></label>
+</header>
+
+<main>
+  <!-- ================= the notebook ================= -->
+  <section class="page" aria-labelledby="pageTitle">
+    <div class="page-head">
+      <h1 id="pageTitle">Your working</h1>
+      <p id="pageSub">Take a photo of the question and every line of your working.</p>
+      <p class="question" id="question" hidden></p>
+    </div>
+
+    <div id="uploadArea">
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept="image/*">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        <strong>Snap or upload your working</strong>
+        <small>JPG or PNG · a clear, straight photo in good light works best</small>
+      </label>
+      <div class="try">
+        <p>No photo handy? Try one of these attempts:</p>
+        <div class="chips" id="chips"></div>
+      </div>
+    </div>
+
+    <div class="alert" id="alert" role="alert"></div>
+
+    <div class="photo" id="photo">
+      <div class="frame"><img id="img" alt="Photo of your working"><div id="boxes"></div></div>
+      <div class="hint">Tap the photo to zoom</div>
+    </div>
+
+    <div class="sheet">
+      <div class="lines" id="lines" aria-label="Your lines of working"></div>
+      <div class="stamp" id="stamp" aria-hidden="true">Fixed it yourself</div>
+    </div>
+    <p class="note" id="note" hidden>Check I've read each line correctly. Tap a line to fix it, then press Check my work.</p>
+    <div class="page-actions" id="actions" hidden>
+      <button class="btn" id="checkBtn">Check my work</button>
+      <button class="btn quiet" id="addLine">Add a line</button>
+      <button class="btn quiet" id="restart">Start again</button>
+    </div>
+
+    <details class="teacher" id="teacher"><summary>What the tutor sees (hidden from the student)</summary><dl id="teacherBody"></dl></details>
+  </section>
+
+  <!-- ================= the tutor ================= -->
+  <section class="tutor" aria-labelledby="tutorTitle">
+    <div class="tutor-head">
+      <h2 id="tutorTitle">Your tutor</h2>
+      <div class="hints" id="hints" aria-label="Hints used: 0 of 4"><span>Hints used</span><span class="dots"><i></i><i></i><i></i><i></i></span></div>
+    </div>
+    <div class="msgs" id="msgs" aria-live="polite">
+      <div class="how" id="how">
+        <h3>How MirrorStep helps</h3>
+        <ol>
+          <li><div><b>Snap your working</b><span>The question and every line you wrote.</span></div></li>
+          <li><div><b>See the step that broke</b><span>I circle the first line where the maths changed. Everything above it gets a tick.</span></div></li>
+          <li><div><b>Fix it yourself</b><span>I give you a tiny test that shows why that step fails. You never get the answer handed to you.</span></div></li>
+        </ol>
+      </div>
+    </div>
+    <div class="composer">
+      <div class="quick" id="quick" hidden>
+        <button data-t="I don't know">I don't know</button>
+        <button data-t="They don't match">They don't match</button>
+      </div>
+      <form class="row" id="form">
+        <label for="input" class="sr-only">Your reply</label>
+        <input id="input" autocomplete="off" placeholder="Check your work first, then reply here" disabled>
+        <button class="btn" id="send" type="submit" disabled>Send</button>
+      </form>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = { problem: null, sessionId: null, boxes: [], original: [], checked: false, busy: false, samples: [] };
+
+// ---------- network helper: timeouts + readable errors ----------
+async function api(path, opts = {}, timeoutMs = 30000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(path, { ...opts, signal: ctrl.signal });
+    let data = {};
+    try { data = await r.json(); } catch {}
+    if (!r.ok) throw new Error(data.detail || `Something went wrong (error ${r.status}). Please try again.`);
+    return data;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('This is taking too long. Check your internet and try again.');
+    if (e instanceof TypeError) throw new Error("Can't reach MirrorStep. Is the server running?");
+    throw e;
+  } finally { clearTimeout(t); }
+}
+const json = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+// ---------- boot ----------
+api('/api/samples').then(list => {
+  state.samples = list;
+  list.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.className = 'chip'; b.type = 'button'; b.textContent = s.problem_text;
+    b.onclick = () => { resetPhoto(); loadProblem(structuredClone(list[i])); };
+    $('chips').appendChild(b);
+  });
+}).catch(() => {});
+api('/api/config').then(c => {
+  if (!c.translate) { $('lang').disabled = true; $('lang').closest('label').title = 'Add GEMINI_API_KEY to .env to turn on translation'; }
+}).catch(() => {});
+
+// ---------- photo upload ----------
+const drop = $('drop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('drag'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('drag'); }));
+drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) handleFile(f); });
+$('file').onchange = e => { const f = e.target.files[0]; if (f) handleFile(f); e.target.value = ''; };
+$('img').onclick = () => $('photo').classList.toggle('big');
+
+// Phone photos are 3-8 MB: resize to max 1600px before upload (boxes are normalised, so they still line up).
+async function shrink(file, maxSide = 1600) {
+  let img;
+  try { img = await createImageBitmap(file); }
+  catch { throw new Error("I can't open that file. Please use a JPG or PNG photo (iPhone HEIC photos: take a screenshot of the photo instead)."); }
+  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
+}
+
+async function handleFile(f) {
+  if (state.busy) return;
+  if (!f.type.startsWith('image/')) return showAlert('That isn\'t a photo. Please upload a JPG or PNG of your working.');
+  hideAlert(); setBusy(true);
+  try {
+    const small = await shrink(f);
+    $('img').src = URL.createObjectURL(small); $('photo').style.display = 'block'; $('boxes').innerHTML = '';
+    clearChat(); showTyping('Reading your handwriting…');
+    const fd = new FormData(); fd.append('image', small, 'attempt.jpg');
+    const data = await api('/api/read', { method: 'POST', body: fd }, 60000);
+    state.boxes = data.steps.map(s => s.box || null);
+    data.steps = data.steps.map(s => s.text);
+    loadProblem(data);
+  } catch (e) {
+    hideTyping(); clearChat(true); resetPhoto(); showAlert(e.message);
+  } finally { setBusy(false); }
+}
+
+function resetPhoto() { $('photo').style.display = 'none'; $('photo').classList.remove('big'); $('img').removeAttribute('src'); state.boxes = []; $('boxes').innerHTML = ''; }
+
+// ---------- notebook ----------
+function loadProblem(p) {
+  Object.assign(state, { problem: p, sessionId: null, original: [...p.steps], checked: false });
+  $('uploadArea').hidden = true; hideAlert(); $('stamp').classList.remove('show');
+  $('pageTitle').textContent = 'Your working';
+  $('pageSub').textContent = p.steps.length ? 'Is this what you wrote?' : "I can see the question but no working yet. That's fine.";
+  $('question').hidden = !p.problem_text; $('question').textContent = p.problem_text || '';
+  $('note').hidden = false; $('actions').hidden = false; $('checkBtn').hidden = false; $('addLine').hidden = false;
+  renderLines(p.steps, null, true);
+  drawBoxes(null); clearChat(); setHints(0); enableChat(false);
+  $('teacherBody').innerHTML = '';
+}
+
+function renderLines(steps, bad, editable) {
+  const host = $('lines'); host.innerHTML = '';
+  steps.forEach((text, i) => {
+    const row = document.createElement('div');
+    row.className = 'ln';
+    const num = document.createElement('span'); num.className = 'num'; num.textContent = i + 1;
+    const mark = document.createElement('span'); mark.className = 'mark'; mark.setAttribute('aria-hidden', 'true');
+    row.append(num, mark);
+    if (editable) {
+      const inp = document.createElement('input'); inp.value = text; inp.setAttribute('aria-label', `Line ${i + 1}`);
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addLineAfter(i); } };
+      const del = document.createElement('button'); del.className = 'del'; del.type = 'button'; del.textContent = '×';
+      del.setAttribute('aria-label', `Delete line ${i + 1}`); del.onclick = () => { const s = currentSteps(); s.splice(i, 1); renderLines(s, null, true); };
+      row.append(inp, del);
+    } else {
+      const t = document.createElement('span'); t.className = 'txt';
+      const ink = document.createElement('span'); ink.className = 'ink'; ink.textContent = text; t.append(ink); row.append(t);
+      const isFix = i >= state.original.length || state.original[i] !== text;
+      if (bad !== null && i < bad) { mark.textContent = '✓'; if (isFix) { row.classList.add('fixed'); const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'your fix'; row.append(tag); } }
+      if (bad === i) { ink.append(ring()); row.setAttribute('aria-label', `Line ${i + 1}, the step that broke: ${text}`); }
+      if (bad === null && state.checked) { mark.textContent = '✓'; if (isFix) row.classList.add('fixed'); }
+    }
+    host.appendChild(row);
+  });
+}
+
+// a hand-drawn red-pen loop: two slightly different ellipse strokes
+function ring() {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'ring'); svg.setAttribute('viewBox', '0 0 400 60'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', 'M18 34 C 20 10, 380 4, 392 26 C 402 48, 60 60, 12 40 C -2 30, 40 12, 120 9');
+  p.setAttribute('vector-effect', 'non-scaling-stroke');
+  svg.appendChild(p); return svg;
+}
+
+function currentSteps() { return [...$('lines').querySelectorAll('input')].map(i => i.value); }
+function addLineAfter(i) { const s = currentSteps(); s.splice(i + 1, 0, ''); renderLines(s, null, true); $('lines').querySelectorAll('input')[i + 1].focus(); }
+$('addLine').onclick = () => { const s = currentSteps(); s.push(''); renderLines(s, null, true); const all = $('lines').querySelectorAll('input'); all[all.length - 1].focus(); };
+$('restart').onclick = () => {
+  Object.assign(state, { problem: null, sessionId: null, original: [], checked: false });
+  resetPhoto(); $('lines').innerHTML = ''; $('note').hidden = true; $('actions').hidden = true; $('question').hidden = true;
+  $('uploadArea').hidden = false; $('pageSub').textContent = 'Take a photo of the question and every line of your working.';
+  $('stamp').classList.remove('show'); hideAlert(); clearChat(true); setHints(0); enableChat(false); $('teacherBody').innerHTML = '';
+};
+
+function drawBoxes(bad) {
+  const host = $('boxes'); host.innerHTML = '';
+  state.boxes.forEach((b, i) => {
+    if (!b || b.length !== 4) return;
+    const [y0, x0, y1, x1] = b, d = document.createElement('div');
+    d.className = 'box' + (bad === null ? '' : i < bad ? ' ok' : i === bad ? ' bad' : '');
+    Object.assign(d.style, { top: y0 / 10 + '%', left: x0 / 10 + '%', height: (y1 - y0) / 10 + '%', width: (x1 - x0) / 10 + '%' });
+    host.appendChild(d);
+  });
+}
+
+// ---------- check + chat ----------
+$('checkBtn').onclick = async () => {
+  if (state.busy) return;
+  state.problem.steps = currentSteps().filter(s => s.trim());
+  state.original = [...state.problem.steps];
+  hideAlert(); setBusy(true); clearChat(); showTyping();
+  try {
+    const d = await api('/api/start', json({ ...state.problem, boxes: state.boxes, lang: $('lang').value }), 45000);
+    state.sessionId = d.session_id; state.checked = true;
+    $('note').hidden = true; $('checkBtn').hidden = true; $('addLine').hidden = true;
+    $('pageSub').textContent = d.highlight === null ? 'Every line checked.' : 'The circled line is where it broke.';
+    update(d); enableChat(d.phase !== 'finished');
+  } catch (e) { hideTyping(); addMsg('err', e.message); }
+  finally { setBusy(false); }
+};
+
+$('form').onsubmit = e => { e.preventDefault(); send($('input').value); };
+$('quick').onclick = e => { if (e.target.dataset.t) send(e.target.dataset.t); };
+
+async function send(text) {
+  if (!text.trim() || !state.sessionId || state.busy) return;
+  addMsg('me', text); $('input').value = '';
+  setBusy(true); enableChat(false); showTyping();
+  try {
+    const d = await api('/api/reply', json({ session_id: state.sessionId, text, lang: $('lang').value }), 45000);
+    update(d); enableChat(d.phase !== 'finished');
+  } catch (e) {
+    hideTyping();
+    addMsg('err', /expired/i.test(e.message) ? 'This session timed out. Press Start again and re-check your work.' : e.message);
+    enableChat(true);
+  } finally { setBusy(false); }
+}
+
+function update(d) {
+  hideTyping();
+  if (d.message) addMsg('tutor-msg', d.message);
+  if (d.steps) renderLines(d.steps, d.highlight, false);
+  drawBoxes(d.highlight);
+  setHints(d.max_support_used || 0);
+  if (d.phase === 'finished') {
+    $('pageSub').textContent = 'Every line checked.';
+    renderLines(d.steps, null, false);
+    drawBoxes(null);
+    const s = $('stamp'); s.textContent = (d.max_support_used || 0) >= 4 ? 'Done ✓' : 'Fixed it yourself';
+    if (d.highlight !== null || (d.max_support_used || 0) > 0 || d.steps.some((t, i) => t !== state.original[i])) requestAnimationFrame(() => s.classList.add('show'));
+  }
+  const dg = d.diagnosis || {};
+  $('teacherBody').innerHTML = '';
+  [['First broken line', d.highlight === null ? 'none' : `line ${d.highlight + 1}`], ['Why', dg.reason], ['Wrong rule', dg.rule_name],
+   ['Hint level now', `${d.support_level} of 4`], ['Stage', d.phase]].forEach(([k, v]) => {
+    const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v ?? '—';
+    $('teacherBody').append(dt, dd);
+  });
+}
+
+function addMsg(kind, text) {
+  const how = $('how'); if (how) how.remove();
+  const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text;
+  $('msgs').appendChild(d); $('msgs').scrollTop = $('msgs').scrollHeight;
+}
+function showTyping(label) {
+  hideTyping(); const how = $('how'); if (how) how.remove();
+  const t = document.createElement('div'); t.className = 'typing'; t.id = 'typing'; t.setAttribute('aria-label', label || 'Tutor is thinking');
+  t.innerHTML = '<span></span><span></span><span></span>'; $('msgs').appendChild(t); $('msgs').scrollTop = $('msgs').scrollHeight;
+}
+function hideTyping() { const t = $('typing'); if (t) t.remove(); }
+const howHTML = $('how').outerHTML;
+function clearChat(showHow) { $('msgs').innerHTML = showHow ? howHTML : ''; }
+function enableChat(on) {
+  $('input').disabled = $('send').disabled = !on; $('quick').hidden = !on;
+  $('input').placeholder = on ? 'Type your answer, or rewrite the circled line' : (state.sessionId ? 'All done!' : 'Check your work first, then reply here');
+  if (on) $('input').focus({ preventScroll: true });
+}
+function setHints(n) {
+  [...$('hints').querySelectorAll('i')].forEach((d, i) => d.classList.toggle('on', i < n));
+  $('hints').setAttribute('aria-label', `Hints used: ${Math.min(n, 4)} of 4`);
+}
+function setBusy(b) { state.busy = b; $('checkBtn').disabled = b; $('file').disabled = b; drop.style.opacity = b ? .6 : 1; }
+function showAlert(m) { $('alert').textContent = m; $('alert').classList.add('show'); }
+function hideAlert() { $('alert').classList.remove('show'); }
+$('teacherToggle').onchange = e => $('teacher').classList.toggle('on', e.target.checked);
+</script>
+</body>
+</html>
