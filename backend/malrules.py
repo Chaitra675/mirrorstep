@@ -119,7 +119,8 @@ def _is_sqrt_of_sum(n):
 
 
 def _sqrt_each(n):
-    return sp.Add(*[sp.sqrt(t) for t in n.base.args])
+    # sqrt(a + b) -> sqrt(a) + sqrt(b) ; sqrt(a - b) -> sqrt(a) - sqrt(b)
+    return sp.Add(*[-sp.sqrt(-t) if t.could_extract_minus_sign() else sp.sqrt(t) for t in n.base.args])
 
 
 def _is_minus_bracket(n):
@@ -144,6 +145,41 @@ def _is_sum_of_fractions(n):
 def _add_tops_and_bottoms(n):
     (p, q), (r, s) = _frac_parts(n.args[0]), _frac_parts(n.args[1])
     return (p + r) / (q + s)
+
+
+def _is_square_of_atom(n):
+    return isinstance(n, sp.Pow) and n.exp == 2 and not isinstance(n.base, sp.Add) and (n.base.is_Number or n.base.is_Symbol)
+
+
+def _double(n):
+    return 2 * n.base
+
+
+def _is_sin_or_cos(n):
+    return isinstance(n, (sp.sin, sp.cos))
+
+
+def _swap_sin_cos(n):
+    return sp.cos(n.args[0]) if isinstance(n, sp.sin) else sp.sin(n.args[0])
+
+
+def detect_sin_cos_swap(prev_u, wrong_state, var=None, ctx=None):
+    """sin<->cos swap, checked TERM BY TERM when the student wrote a sum of values.
+    (Whole-value matching alone is ambiguous: 'tan 45° + sin 90° = 0 + 1' has the same total as a sin/cos swap.)"""
+    wrong_u = (ctx or {}).get("wrong_u")
+    if isinstance(prev_u, sp.Add) and isinstance(wrong_u, sp.Add) and len(prev_u.args) == len(wrong_u.args):
+        P, W = list(prev_u.args), list(wrong_u.args)
+        for k, term in enumerate(P):
+            hits = [n for n in sp.preorder_traversal(term) if _is_sin_or_cos(n)]
+            if not hits:
+                continue
+            swapped = term.xreplace({hits[0]: _swap_sin_cos(hits[0])})
+            others_same = all(same(("expr", sp.sympify(P[j])), ("expr", sp.sympify(W[j]))) for j in range(len(P)) if j != k)
+            if others_same and same(("expr", sp.sympify(swapped)), ("expr", sp.sympify(W[k]))) \
+                    and not same(("expr", sp.sympify(term)), ("expr", sp.sympify(W[k]))):
+                return True
+        return False
+    return _both(_is_sin_or_cos, _swap_sin_cos)(prev_u, wrong_state, var, ctx)
 
 
 def _both(match, rewrite):
@@ -253,6 +289,14 @@ def detect_qf_half_denominator(prev_u, wrong_state, var=None, ctx=None):
 
 def detect_qf_denominator_a(prev_u, wrong_state, var=None, ctx=None):
     return _qf_variant(prev_u, wrong_state, var, lambda a, b, d: ((-b + d) / a, (-b - d) / a))
+
+
+def detect_ap_sum_n(prev_u, wrong_state, var=None, ctx=None):
+    p = (ctx or {}).get("params") or {}
+    if p.get("topic") != "ap_sum" or not wrong_state or wrong_state[0] != "expr":
+        return False
+    a, d, n = (sp.nsimplify(p[k]) for k in ("a", "d", "n"))
+    return same(wrong_state, ("expr", n / 2 * (2 * a + n * d)))
 
 
 def detect_ap_n(prev_u, wrong_state, var=None, ctx=None):
@@ -437,12 +481,49 @@ RULES: list[Malrule] = [
     ),
 ]
 
+RULES += [
+    Malrule(
+        "square_as_double", "a^2 -> 2a",
+        "doubled the number instead of squaring it",
+        _both(_is_square_of_atom, _double),
+        Probe("Your way: 5² = ?\nNow draw a 5 by 5 grid of dots. How many dots are there?\nSame?",
+              10, 25, "Your way gives 2 × 5 = 10, but a 5 × 5 grid has 25 dots. Squaring means 5 × 5, not 5 × 2."),
+        ["Even smaller: 3². Is it 3 + 3 or 3 × 3?",
+         "The little 2 means 'multiply the number by itself', not 'multiply by 2'.",
+         "Example: 7² = 7 × 7 = 49 (not 14). Now redo your circled line."],
+        lambda: (sp.Integer(10), sp.Integer(25)),
+    ),
+    Malrule(
+        "sin_cos_swap", "sin θ <-> cos θ values mixed up",
+        "mixed up the sin and cos values",
+        detect_sin_cos_swap,
+        Probe("Picture a right triangle with a 30° angle. The side opposite 30° is the SHORTEST side, exactly half the hypotenuse.\n"
+              "sin 30° = opposite ÷ hypotenuse. So is sin 30° equal to 1/2 or √3/2?",
+              sp.sqrt(3) / 2, sp.Rational(1, 2), "sin 30° is opposite ÷ hypotenuse = 1/2. √3/2 is cos 30°."),
+        ["sin starts at 0 (sin 0° = 0) and grows to 1 (sin 90° = 1). cos does the opposite. At 30°, should sin be small or big?",
+         "Memory trick: write 0, 1, 2, 3, 4 under 0°, 30°, 45°, 60°, 90°, divide by 4 and take the square root. That row is sin. Read it backwards for cos.",
+         "Example: sin 60° = √3/2 and cos 60° = 1/2. Now redo your circled line."],
+        lambda: (sp.sqrt(3) / 2, sp.Rational(1, 2)),
+    ),
+    Malrule(
+        "ap_sum_n_not_n_minus_1", "S_n = n/2 (2a + nd)",
+        "used n·d instead of (n − 1)·d in the sum formula",
+        detect_ap_sum_n,
+        Probe("Take the AP 1, 2, 3, …\nUse your sum formula for the first 2 terms.\nNow just add the first two terms: 1 + 2. Same?",
+              4, 3, "Your formula gives 2/2 × (2 + 2×1) = 4, but 1 + 2 = 3."),
+        ["The last term you're adding is the nth term, a + (n − 1)d. Does your formula use that?",
+         "Sₙ = n/2 × (first term + last term) = n/2 × (2a + (n − 1)d).",
+         "Example: 2, 5, 8, …: S₄ = 4/2 × (4 + 3×3) = 26, and 2 + 5 + 8 + 11 = 26 ✓. Now redo your circled line."],
+        lambda: (sp.Integer(4), sp.Integer(3)),
+    ),
+]
+
 # Order matters: more specific rules first (e.g. "-(a+b)" before "c(a+b)",
 # quadratic-formula rules before generic transposing).
-_ORDER = ["square_each_term", "forgot_middle_2", "sqrt_each_term", "minus_bracket_first_only",
+_ORDER = ["square_each_term", "square_as_double", "sin_cos_swap", "forgot_middle_2", "sqrt_each_term", "minus_bracket_first_only",
           "partial_distribution", "add_tops_and_bottoms", "zero_product_sign", "qf_sign_of_b",
           "qf_half_denominator", "qf_denominator_a", "divided_by_variable", "inverse_division",
-          "subtract_instead_of_divide", "transpose_no_sign_change", "ap_n_not_n_minus_1"]
+          "subtract_instead_of_divide", "transpose_no_sign_change", "ap_n_not_n_minus_1", "ap_sum_n_not_n_minus_1"]
 RULES.sort(key=lambda r: _ORDER.index(r.id))
 RULES_BY_ID = {r.id: r for r in RULES}
 
@@ -459,7 +540,7 @@ _verify_probes()
 
 
 def match_rule(diag, params: dict | None = None) -> Malrule | None:
-    ctx = {"prev_state": diag.prev_state, "params": params or {}}
+    ctx = {"prev_state": diag.prev_state, "params": params or {}, "wrong_u": getattr(diag, "wrong_u", None)}
     for r in RULES:
         try:
             if r.detect(diag.prev_u, diag.wrong_state, diag.var, ctx):

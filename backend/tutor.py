@@ -19,6 +19,7 @@ import sympy as sp
 from checker import Diagnosis, check_redo, diagnose, same, state_of
 from mathparse import normalize_reply, parse, parse_step
 from malrules import Malrule, match_rule
+import ravi as ravi_lib
 
 STUCK_WORDS = ("don't know", "dont know", "do not know", "idk", "dunno", "no idea", "no clue", "confused",
                "not sure", "stuck", "help", "hint", "give up", "i can't", "i cant", "huh", "explain", "how",
@@ -65,6 +66,10 @@ class Session:
     nudged: bool = False
     offtopic: int = 0
     original: list = field(default_factory=list)   # lines as read from the photo (boxes belong to these)
+    trap: Malrule | None = None        # the last wrong rule the student actually hit (for Ravi)
+    ravi_state: str | None = None      # None | offered | find | fix | done | declined
+    ravi_tries: int = 0
+    ravi_fixed_line: str | None = None
     pending_answer: str | None = None   # correct final answer given before fixing the line
     log: list = field(default_factory=list)
 
@@ -81,11 +86,15 @@ def _fmt(v):
 
 def generic_probe(diag: Diagnosis) -> str:
     ce = diag.counterexample
+    if ce and ce.get("type", "").startswith("system"):
+        import system as sysm
+        return sysm.probe_text(ce)
     if not ce:
         return "Look closely at the circled line and the line just above it. Pick any small number for the letter and work out both lines. Do they give the same value?"
     if ce["type"] == "value":
         if ce["subs"]:
             var, val = next(iter(ce["subs"].items()))
+            var = {"theta": "θ"}.get(var, var)
             return (f"Quick test. Put {var} = {val} into the line just above the circled one, and you get {_fmt(ce['before'])}.\n"
                     f"Now put {var} = {val} into your circled line. What do you get? Is it the same?")
         return ("Work out the line above the circled one as a single number. "
@@ -95,7 +104,7 @@ def generic_probe(diag: Diagnosis) -> str:
         # Always test the STUDENT'S value. Naming a lost root would hand them the answer.
         if ce["gained"]:
             g = ce["gained"][0]
-            return (f"Quick test. Your circled line says {v} = {_fmt(g)}.\n"
+            return (f"Quick test. Your circled line means {v} = {_fmt(g)}.\n"
                     f"Put {v} = {_fmt(g)} into the line just above it. Is that line still true?")
         if ce["lost"]:
             return ("Your circled line has fewer answers than the line above it. "
@@ -148,7 +157,8 @@ def _only_question(s: Session) -> bool:
         sides = [normalize_reply(p).replace(" ", "") for p in line.split("=")]
         return frozenset(sides) if len(sides) == 2 else tuple(sides)
 
-    return all(key(line) == key(start) for line in s.steps)
+    starts = [p for p in re.split(r"[;\n]", start) if p.strip()]
+    return all(any(key(line) == key(st) for st in starts) for line in s.steps)
 
 
 def opening(s: Session) -> str:
@@ -161,7 +171,8 @@ def opening(s: Session) -> str:
             s.accepted = []
             return ("I can see the question, but no working yet. That's fine! "
                     "Write your first step and send it to me. I'll check every line as you go, without giving the answer.")
-        if not s.steps or not _is_final_line(s.steps[-1], mode):
+        unfinished = (not d.final_correct) if mode == "system" else not _is_final_line(s.steps[-1], mode) if s.steps else True
+        if not s.steps or unfinished:
             s.phase = "continue"
             return ("Every line so far is correct ✓, but you haven't reached the final answer yet. "
                     "Send me your next line and I'll check it.")
@@ -180,6 +191,7 @@ def start(problem: dict, steps: list[str], corrected: list[str] | None = None, b
     rule = match_rule(d, problem.get("params")) if d.first_wrong is not None else None
     s = Session(uuid.uuid4().hex[:10], problem, steps, corrected or [], boxes or [], d, rule)
     s.original = list(steps)
+    s.trap = rule
     s.accepted = steps[: d.first_wrong] if d.first_wrong is not None else list(steps)
     msg = opening(s)
     s.log.append(("tutor", msg))
@@ -237,17 +249,109 @@ def _accept_redo(s: Session, text: str, rest: list[str] | None = None) -> str:
     return _check_continue(s, rest, praise="✓ That line is right now. You fixed it yourself.")
 
 
+# ---------- Ravi: "now you be the teacher" ----------
+
+YES = ("yes", "yeah", "yep", "ok", "okay", "sure", "show", "go", "haan", "ha", "ಹೌದು", "हाँ", "हां", "let's", "lets")
+NO = ("no", "nope", "nah", "later", "skip", "bye", "not now", "ಬೇಡ", "नहीं")
+ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "last": -1}
+
+
+def _ravi(s: Session):
+    return ravi_lib.BY_RULE.get(s.trap.id) if s.trap else None
+
+
+def _offer_ravi(s: Session) -> str:
+    if s.ravi_state is None and _ravi(s):
+        s.ravi_state = "offered"
+        return ("\n\nOne more, to check it really stuck? My friend Ravi tried a similar question "
+                "and fell into a trap. Want to find his mistake? (yes / no)")
+    return ""
+
+
+def _ravi_line_number(text: str, n_lines: int) -> int | None:
+    low = text.lower()
+    for w, k in ORDINALS.items():
+        if has_word(low, (w,)):
+            return n_lines if k == -1 else k
+    m = re.search(r"\b(\d{1,2})\b", low)
+    if m and "=" not in low and 1 <= int(m.group(1)) <= n_lines:
+        return int(m.group(1))
+    return None
+
+
+def _ravi_reply(s: Session, text: str, c: dict) -> str:
+    p = _ravi(s)
+    low = c["low"]
+    if s.ravi_state == "offered":
+        if c["math"] and not has_word(low, YES):
+            return "You're all done with your question ✓ Want to try spotting Ravi's mistake? (yes / no)"
+        if has_word(low, NO) and not has_word(low, YES):
+            s.ravi_state = "declined"
+            return "No problem! Great work today. Upload another attempt whenever you like."
+        s.ravi_state, s.ravi_tries = "find", 0
+        return (f"Here's Ravi's working for: {p.question}\n\n"
+                "He says he's finished, but one line is wrong. Which line number did Ravi get wrong?")
+
+    d = diagnose(ravi_lib.problem_dict(p), p.lines)
+    if s.ravi_state == "find":
+        # a student may jump straight to writing the corrected line
+        if c["math"] and check_redo(d.prev_state, c["math"][0], p.mode, d.var):
+            return _ravi_done(s, c["math"][0], found_alone=True)
+        k = _ravi_line_number(text, len(p.lines))
+        if c["stuck"] or k is None:
+            s.ravi_tries += 1
+            if s.ravi_tries >= 2:
+                s.ravi_state, s.ravi_tries = "fix", 0
+                return (f"It's line {p.wrong + 1}. Check it against the line above it, like your tiny test. "
+                        f"What should Ravi have written on line {p.wrong + 1}?")
+            return ("Check Ravi's lines one by one against the line above, exactly like you checked your own. "
+                    "Send me the number of the first line that's wrong (for example: 2).")
+        if k == p.wrong + 1:
+            s.ravi_state, s.ravi_tries = "fix", 0
+            return f"Yes! Line {k} is where Ravi slipped. Now be his teacher: what should line {k} say?"
+        s.ravi_tries += 1
+        if s.ravi_tries >= 2:
+            s.ravi_state, s.ravi_tries = "fix", 0
+            return (f"Line {k} is actually fine. It's line {p.wrong + 1}. "
+                    f"What should Ravi have written on line {p.wrong + 1}?")
+        return f"Line {k} is fine. It follows from the line above. Look again: which line is the first one that's wrong?"
+
+    # fix
+    if c["math"] and check_redo(d.prev_state, c["math"][0], p.mode, d.var):
+        return _ravi_done(s, c["math"][0])
+    s.ravi_tries += 1
+    if s.ravi_tries >= 2:
+        return _ravi_done(s, None)
+    hint = s.trap.ladder[-1] if s.trap and s.trap.ladder else "Use the same fix you made on your own line."
+    return f"Not quite. Here's a reminder of the same move on other numbers:\n\n{hint.split('Now redo')[0].strip()}\n\nTry Ravi's line again."
+
+
+def _ravi_done(s: Session, line: str | None, found_alone: bool = False) -> str:
+    p = _ravi(s)
+    s.ravi_state = "done"
+    s.ravi_fixed_line = line or p.fix
+    if line is None:
+        return (f"Ravi should have written:\n\n    {p.fix}\n\nCompare it with your try. "
+                f"It's the same trap you met today: he {s.trap.student_words}.")
+    who = "You found AND fixed Ravi's line in one go." if found_alone else "Spot on, that's exactly what Ravi needed."
+    return (f"🎓 {who} You just taught someone else the trap you fell into today: "
+            f"he {s.trap.student_words}. That's how you know it really stuck.")
+
+
 def _finish_with_pending(s: Session) -> str:
     """They gave the right answer but couldn't/didn't rewrite the line: accept it, don't punish."""
     s.accepted = s.steps[: s.diag.first_wrong] + [s.pending_answer]
     s.pending_answer = None
     s.phase = "finished"
     bug = f" The slip on that line: you {s.rule.student_words}. Watch for it next time." if s.rule else ""
-    return "No problem, your answer is right ✓." + bug
+    return "No problem, your answer is right ✓." + bug + _offer_ravi(s)
 
 
 def _is_final_line(line: str, mode: str) -> bool:
     """Is this line a finished answer (not just a correct intermediate line)?"""
+    if mode == "system":
+        import system as sysm
+        return bool(sysm.assigned(line))
     last = parse_step(line, mode)
     if mode == "solve":
         return last.kind == "answer"
@@ -263,7 +367,15 @@ def _is_final_line(line: str, mode: str) -> bool:
 
 
 def _finished_form(s: Session) -> bool:
-    return _is_final_line(s.accepted[-1], s.problem.get("mode", "solve"))
+    mode = s.problem.get("mode", "solve")
+    if mode == "system":
+        import system as sysm
+        _, _, syms = sysm.solve_system(s.problem["start"])
+        got = {}
+        for line in s.accepted:
+            got.update(sysm.assigned(line))
+        return all(k in got for k in syms)
+    return _is_final_line(s.accepted[-1], mode)
 
 
 def _unreadable_line(s: Session, new_lines: list[str]) -> str | None:
@@ -301,6 +413,7 @@ def _check_continue(s: Session, new_lines: list[str], praise: str = "") -> str:
             keep += 1
         s.diag, s.steps, s.boxes = d, list(s.accepted), s.boxes[:keep]
         s.rule = match_rule(d, s.problem.get("params"))
+        s.trap = s.rule or s.trap
         s.rung, s.phase = 0, "probe"
         s.accepted = s.accepted[: d.first_wrong]
         return (f"{praise}\n\n" if praise else "") + \
@@ -312,7 +425,7 @@ def _check_continue(s: Session, new_lines: list[str], praise: str = "") -> str:
             head = "✓ Done, and every line checks out. This one needed a bit of help, and that's completely fine."
         else:
             head = "🎉 Done, and every line checks out. You found and fixed the mistake yourself."
-        return (f"{praise}\n\n" if praise else "") + head + bug
+        return (f"{praise}\n\n" if praise else "") + head + bug + _offer_ravi(s)
     return (f"{praise} " if praise else "✓ Correct so far. ") + "Keep going and send me your next line."
 
 
@@ -363,7 +476,10 @@ def reply(sid: str, text: str) -> tuple[Session, str]:
     c = _classify(s, text)
     low = c["low"]
 
-    if s.phase == "finished":
+    if s.phase == "finished" and s.ravi_state in ("offered", "find", "fix"):
+        msg = _ravi_reply(s, text, c)
+
+    elif s.phase == "finished":
         msg = "We're done with this one! Upload another attempt whenever you like."
 
     elif c["offtopic"] and s.offtopic < 2:
@@ -412,7 +528,9 @@ def reply(sid: str, text: str) -> tuple[Session, str]:
                 noticed = has_word(low, ("yes", "works", "missing", "zero", "lost", "0"))
             else:
                 ce = s.diag.counterexample or {}
-                if ce.get("type") == "value":
+                if ce.get("type", "").startswith("system"):   # "does it work? / are both true?" -> no
+                    noticed = said_mismatch
+                elif ce.get("type") == "value":
                     noticed = sp.nsimplify(ce["after"]) in nums or said_mismatch
                 elif ce.get("gained"):            # "is the line above still true with your value?" -> no
                     noticed = said_mismatch
@@ -445,4 +563,24 @@ def public_state(s: Session) -> dict:
         },
         "steps": s.accepted if s.phase in ("continue", "finished") and s.accepted else s.steps,
         "boxes": s.boxes,
+        "can_reply": s.phase != "finished" or s.ravi_state in ("offered", "find", "fix"),
+        "quick": _quick(s),
+        "ravi": _ravi_card(s),
     }
+
+
+def _quick(s: Session) -> list[str]:
+    if s.phase == "finished":
+        return {"offered": ["Yes, show me", "No thanks"], "find": ["I don't know"], "fix": ["I don't know"]}.get(s.ravi_state, [])
+    if s.phase == "probe":
+        return ["I don't know", "They don't match"]
+    return ["I don't know"]
+
+
+def _ravi_card(s: Session) -> dict | None:
+    if s.ravi_state not in ("find", "fix", "done"):
+        return None
+    p = _ravi(s)
+    return {"name": "Ravi", "question": p.question, "lines": p.lines,
+            "circled": p.wrong if s.ravi_state in ("fix", "done") else None,
+            "fixed": s.ravi_fixed_line if s.ravi_state == "done" else None}

@@ -145,6 +145,17 @@
   .typing span:nth-child(2) { animation-delay:.2s } .typing span:nth-child(3) { animation-delay:.4s }
   @keyframes blink { 0%,80%,100% { opacity:.25 } 40% { opacity:1 } }
 
+  /* Ravi's notebook card inside the chat */
+  .msgs > * { flex-shrink: 0; }
+  .ravi { align-self: stretch; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; position: relative; }
+  .ravi::before { content:""; position:absolute; left: 40px; top:0; bottom:0; width: 2px; background: rgba(200,16,46,.4); }
+  .ravi header { padding: 10px 14px 6px 52px; font-size: 14px; color: var(--muted); }
+  .ravi header b { color: var(--slate); font-weight: 600; }
+  .ravi .rl { position:relative; display:flex; align-items:center; min-height: 40px; padding: 0 12px 0 52px; border-top: 1px solid var(--rule); }
+  .ravi .rl .n { position:absolute; left: 0; width: 40px; text-align:center; font-size: 12px; color: #9AA6BA; }
+  .ravi .rl .ink { font-family: var(--hand); font-size: 21px; color: #6B3FA0; }
+  .ravi .rl.fix .ink { color: var(--green); }
+  .ravi .rl .tag { font-size: 12px; color: var(--green); margin-left: 8px; }
   .how { margin: auto 0; padding: 8px 6px; }
   .how h3 { font-size: 20px; margin: 0 0 14px; font-weight: 600; }
   .how ol { list-style: none; margin: 0; padding: 0; display:grid; gap: 14px; counter-reset: s; }
@@ -216,7 +227,7 @@
         <small>JPG or PNG · a clear, straight photo in good light works best</small>
       </label>
       <div class="try">
-        <p>No photo handy? Try one of these attempts:</p>
+        <p>No photo handy? Try a wrong attempt from any Class 10 chapter:</p>
         <div class="chips" id="chips"></div>
       </div>
     </div>
@@ -259,10 +270,7 @@
       </div>
     </div>
     <div class="composer">
-      <div class="quick" id="quick" hidden>
-        <button data-t="I don't know">I don't know</button>
-        <button data-t="They don't match">They don't match</button>
-      </div>
+      <div class="quick" id="quick" hidden></div>
       <form class="row" id="form">
         <label for="input" class="sr-only">Your reply</label>
         <input id="input" autocomplete="off" placeholder="Check your work first, then reply here" disabled>
@@ -299,7 +307,9 @@ api('/api/samples').then(list => {
   state.samples = list;
   list.forEach((s, i) => {
     const b = document.createElement('button');
-    b.className = 'chip'; b.type = 'button'; b.textContent = s.problem_text;
+    const dup = list.filter(t => t.chapter === s.chapter).length > 1;
+    b.className = 'chip'; b.type = 'button'; b.textContent = s.chapter ? (dup ? `${s.chapter}: ${s.name}` : s.chapter) : s.problem_text;
+    b.title = s.problem_text;
     b.onclick = () => { resetPhoto(); loadProblem(structuredClone(list[i])); };
     $('chips').appendChild(b);
   });
@@ -429,7 +439,7 @@ $('checkBtn').onclick = async () => {
     state.sessionId = d.session_id; state.checked = true;
     $('note').hidden = true; $('checkBtn').hidden = true; $('addLine').hidden = true;
     $('pageSub').textContent = d.highlight === null ? 'Every line checked.' : 'The circled line is where it broke.';
-    update(d); enableChat(d.phase !== 'finished');
+    update(d); enableChat(d.can_reply, d.quick);
   } catch (e) { hideTyping(); addMsg('err', e.message); }
   finally { setBusy(false); }
 };
@@ -443,11 +453,11 @@ async function send(text) {
   setBusy(true); enableChat(false); showTyping();
   try {
     const d = await api('/api/reply', json({ session_id: state.sessionId, text, lang: $('lang').value }), 45000);
-    update(d); enableChat(d.phase !== 'finished');
+    update(d); enableChat(d.can_reply, d.quick);
   } catch (e) {
     hideTyping();
     addMsg('err', /expired/i.test(e.message) ? 'This session timed out. Press Start again and re-check your work.' : e.message);
-    enableChat(true);
+    enableChat(true, ["I don't know"]);
   } finally { setBusy(false); }
 }
 
@@ -464,6 +474,7 @@ function update(d) {
     const s = $('stamp'); s.textContent = (d.max_support_used || 0) >= 4 ? 'Done ✓' : 'Fixed it yourself';
     if (d.highlight !== null || (d.max_support_used || 0) > 0 || d.steps.some((t, i) => t !== state.original[i])) requestAnimationFrame(() => s.classList.add('show'));
   }
+  if (d.ravi) renderRavi(d.ravi);
   const dg = d.diagnosis || {};
   $('teacherBody').innerHTML = '';
   [['First broken line', d.highlight === null ? 'none' : `line ${d.highlight + 1}`], ['Why', dg.reason], ['Wrong rule', dg.rule_name],
@@ -471,6 +482,26 @@ function update(d) {
     const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v ?? '—';
     $('teacherBody').append(dt, dd);
   });
+}
+
+// Ravi's working appears once as a small notebook in the chat, then updates in place (circle, fix).
+function renderRavi(r) {
+  let card = $('raviCard');
+  if (!card) { card = document.createElement('div'); card.className = 'ravi'; card.id = 'raviCard'; $('msgs').appendChild(card); }
+  card.innerHTML = '';
+  const head = document.createElement('header'); head.innerHTML = '<b>Ravi’s working</b> · '; head.append(document.createTextNode(r.question)); card.append(head);
+  r.lines.forEach((t, i) => {
+    const row = document.createElement('div'); row.className = 'rl';
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
+    const ink = document.createElement('span'); ink.className = 'ink'; ink.textContent = t;
+    row.append(n, ink);
+    if (r.circled === i) {
+      if (r.fixed) { row.classList.add('fix'); ink.textContent = r.fixed; const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'your correction'; row.append(tag); }
+      else ink.append(ring());
+    }
+    card.append(row);
+  });
+  $('msgs').scrollTop = $('msgs').scrollHeight;
 }
 
 function addMsg(kind, text) {
@@ -486,8 +517,11 @@ function showTyping(label) {
 function hideTyping() { const t = $('typing'); if (t) t.remove(); }
 const howHTML = $('how').outerHTML;
 function clearChat(showHow) { $('msgs').innerHTML = showHow ? howHTML : ''; }
-function enableChat(on) {
-  $('input').disabled = $('send').disabled = !on; $('quick').hidden = !on;
+function enableChat(on, quick = []) {
+  $('input').disabled = $('send').disabled = !on;
+  const q = $('quick'); q.innerHTML = '';
+  (on ? quick || [] : []).forEach(t => { const b = document.createElement('button'); b.type = 'button'; b.dataset.t = t; b.textContent = t; q.appendChild(b); });
+  q.hidden = !q.children.length;
   $('input').placeholder = on ? 'Type your answer, or rewrite the circled line' : (state.sessionId ? 'All done!' : 'Check your work first, then reply here');
   if (on) $('input').focus({ preventScroll: true });
 }

@@ -46,6 +46,10 @@ def _clean(s: str) -> str:
         s = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}", r"((\1)/(\2))", s)
         s = re.sub(r"\\sqrt\{([^{}]*)\}", r"sqrt(\1)", s)
     s = s.replace("{", "(").replace("}", ")").replace("\\", "")
+    # Class 10 trig is always in degrees: sin 30°, sin(30), sin 30 -> sin(30*pi/180)
+    if "pi/180" not in s:          # _clean can run twice on the same text: convert only once
+        s = re.sub(r"\b(sin|cos|tan|cot|sec|cosec|csc)\s*\(?\s*(\d+(?:\.\d+)?)\s*°?\s*\)?", r"\1(\2*pi/180)", s)
+        s = re.sub(r"(\d+(?:\.\d+)?)\s*°", r"(\1*pi/180)", s)
     s = re.sub(r"sqrt\s*(\d+)", r"sqrt(\1)", s)          # "sqrt 25" -> sqrt(25)
     s = re.sub(r"\b([a-z])_?(\d+)\b", r"\1_\2", s)      # a10 / a_10 -> label symbol
     s = s.rstrip(".;,?! ")                              # "x=3?" / "x = 3!" -> x=3
@@ -173,6 +177,10 @@ def parse_step(raw: str, mode: str) -> Step:
                 st.kind = "eq"
                 return st
         parts = [p for p in _clean(text).split("=")]
+        # 'PT = ...', 'Area = ...', 'S_10 = ...': a word on the left is a label, not maths to check
+        if len(parts) > 1 and re.fullmatch(r"\s*([A-Z][A-Za-z]*|[A-Za-z]{2,}|[A-Za-z]+_\w+)\s*", parts[0]) \
+                and parts[0].strip() not in ("pi", "theta"):
+            parts = parts[1:]
         exprs = [parse(p) for p in parts]
         exprs_u = [parse(p, False) for p in parts]
         # "a_10 = 3 + 9*4" : a lone label on the left is not maths to check

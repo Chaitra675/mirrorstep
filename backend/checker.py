@@ -81,11 +81,16 @@ def counterexample(prev_state, cur_state):
         syms = sorted((a - b).free_symbols, key=lambda s: s.name)
         if not syms:
             return {"type": "value", "subs": {}, "before": sp.nsimplify(a), "after": sp.nsimplify(b)}
-        for v in (1, 2, 3, -1, 4, 5):
+        trig = (a - b).has(sp.sin, sp.cos, sp.tan, sp.cot, sp.sec, sp.csc)
+        trials = [(sp.pi / 6, "30°"), (sp.pi / 4, "45°"), (sp.pi / 3, "60°")] if trig else [(v, v) for v in (1, 2, 3, -1, 4, 5)]
+        for v, shown in trials:
             subs = {s: v for s in syms}
-            va, vb = sp.nsimplify(a.subs(subs)), sp.nsimplify(b.subs(subs))
+            try:
+                va, vb = sp.nsimplify(sp.simplify(a.subs(subs))), sp.nsimplify(sp.simplify(b.subs(subs)))
+            except Exception:
+                continue
             if va != vb and va.is_finite and vb.is_finite:
-                return {"type": "value", "subs": {str(k): v for k, v in subs.items()}, "before": va, "after": vb}
+                return {"type": "value", "subs": {str(k): shown for k in subs}, "before": va, "after": vb}
     if prev_state[0] == "set" and cur_state[0] == "set":
         prev_vals, cur_vals = prev_state[2], cur_state[2]
         lost = sorted(prev_vals - cur_vals, key=lambda v: abs(complex(v)))
@@ -115,13 +120,50 @@ class Diagnosis:
     final_correct: bool | None
     unchecked: list[int]
     reason: str
-    prev_u: object = None            # unevaluated tree of the line before (for bug matching)
+    prev_u: object = None
+    wrong_u: object = None           # unevaluated tree of the student's wrong expression            # unevaluated tree of the line before (for bug matching)
     var: object = None
 
 
+def _diagnose_system(problem: dict, raw_steps: list[str]) -> Diagnosis:
+    import system as sysm
+    P, eqs, syms = sysm.solve_system(problem["start"])
+    raw_eqs = sysm.split_start(problem["start"])
+    steps = [parse_step(s, "solve") for s in raw_steps]
+    if P is None:   # no unique solution: we can't judge, never accuse
+        return Diagnosis(None, steps, [], None, None, None, None, list(range(len(steps))),
+                         "system has no unique solution, lines not checked")
+    sys_state = ("system", P, eqs, syms, raw_eqs)
+    states = [sys_state] * len(raw_steps)
+    found = {}
+    prev_text = None
+    for i, text in enumerate(raw_steps):
+        ok = sysm.line_ok(text, P)
+        if ok is False:
+            # Two single-variable lines in a row (e.g. '7 + y = 10' -> 'y = 10 + 7'):
+            # compare them like ordinary equations so the wrong-rule library can name the mistake.
+            if prev_text is not None:
+                a, b = parse_step(prev_text, "solve"), parse_step(text, "solve")
+                sa, sb = state_of(a), state_of(b)
+                if sa and sb and sa[0] == sb[0] == "set" and sa[1] == sb[1]:
+                    return Diagnosis(i, steps, states, sa, sb, counterexample(sa, sb), False, [],
+                                     "line is not true for the solution of the system", _unevaluated(a), sa[1])
+            return Diagnosis(i, steps, states, sys_state, ("system_line", text),
+                             sysm.counterexample(text, P, eqs, syms, raw_eqs), False, [],
+                             "line is not true for the solution of the system", None, None)
+        if ok:
+            found.update(sysm.assigned(text))
+            prev_text = text
+    final_ok = all(k in found for k in syms)
+    return Diagnosis(None, steps, states, None, None, None, final_ok, [],
+                     "every line is true for the solution of the system", None, None)
+
+
 def diagnose(problem: dict, raw_steps: list[str]) -> Diagnosis:
-    """problem = {"mode": "solve"|"chain", "start": "x^2-5x+6=0" or "(x+3)^2", "answer": optional}"""
+    """problem = {"mode": "solve"|"chain"|"system", "start": "x^2-5x+6=0" / "(x+3)^2" / "x+y=10; x-y=4"}"""
     mode = problem.get("mode", "solve")
+    if mode == "system":
+        return _diagnose_system(problem, raw_steps)
     steps = [parse_step(s, mode) for s in raw_steps]
     unchecked = [i for i, s in enumerate(steps) if s.kind == "text"]
 
@@ -143,15 +185,19 @@ def diagnose(problem: dict, raw_steps: list[str]) -> Diagnosis:
             continue
         # 1) transition from the line above
         if prev is not None and not same(prev, cur_first):
-            return Diagnosis(i, steps, states, prev, cur_first, counterexample(prev, cur_first),
-                             False, unchecked, "line does not follow from the line above", prev_u, var)
+            d = Diagnosis(i, steps, states, prev, cur_first, counterexample(prev, cur_first),
+                          False, unchecked, "line does not follow from the line above", prev_u, var)
+            d.wrong_u = st.chain_u[0] if st.kind == "chain" else None
+            return d
         # 2) inside a chain "A = B = C"
         if st.kind == "chain":
             for j in range(1, len(st.chain)):
                 a, b = ("expr", st.chain[j - 1]), ("expr", st.chain[j])
                 if not same(a, b):
-                    return Diagnosis(i, steps, states, a, b, counterexample(a, b), False, unchecked,
-                                     "the two sides of this line are not equal", st.chain_u[j - 1], var)
+                    d = Diagnosis(i, steps, states, a, b, counterexample(a, b), False, unchecked,
+                                  "the two sides of this line are not equal", st.chain_u[j - 1], var)
+                    d.wrong_u = st.chain_u[j]
+                    return d
         prev = cur_last
         prev_u = _unevaluated(st)
 
@@ -176,6 +222,11 @@ def check_redo(prev_state, attempt: str, mode: str, var=None) -> bool:
     SymPy can positively confirm it: same kind of state, finite, and equal."""
     if prev_state is None:
         return False
+    if prev_state[0] == "system":
+        import system as sysm
+        return "=" in attempt and sysm.line_ok(attempt, prev_state[1]) is True
+    if mode == "system":
+        mode = "solve"
     st = parse_step(attempt, mode)
     s = first_state_of(st, var)
     if s is None or s[0] != prev_state[0] or not _finite(s):

@@ -20,7 +20,7 @@ EXTRACT_PROMPT = """You are reading a photo of a Class 10 (CBSE/State board, Ind
 Return ONLY JSON with this shape:
 {
   "problem_text": "the question as printed/written",
-  "mode": "solve" if the task is to solve an equation for a variable, otherwise "chain" (simplify, expand, evaluate, find a term, prove),
+  "mode": "solve" if the task is to solve ONE equation for one variable; "system" for a pair of linear equations in two variables; otherwise "chain" (simplify, expand, evaluate, find a term, area/volume/distance, mean, probability),
   "start": "the problem's starting equation or expression, correctly set up, in plain ASCII maths (use ^ for powers, * for multiply, sqrt(), no LaTeX). For word problems (e.g. an AP term) write the CORRECT numeric setup, e.g. 3 + (10-1)*4",
   "params": {} or for an AP nth-term question {"topic": "ap_nth_term", "a": <first term>, "d": <common difference>, "n": <term number>},
   "steps": [ {"text": "<one line of the student's work, transcribed EXACTLY as written, mistakes included, plain ASCII maths>",
@@ -33,6 +33,10 @@ Rules:
 - One entry per handwritten line. A line that starts with '=' continues the line above; keep the '='.
 - box is the line's bounding box on the image, normalised to 0-1000.
 - If a line is unreadable, transcribe your best guess; the student will confirm it.
+- For "system", put both equations in "start" separated by ";", e.g. "x + y = 10; x - y = 4".
+- Write angles in degrees with the ° sign, e.g. sin(30°). Use sqrt() for roots and pi or 22/7 exactly as the student did.
+- For an AP sum question, params = {"topic": "ap_sum", "a": <first term>, "d": <common difference>, "n": <number of terms>}.
+- A word before '=' (like "Area =", "PT =", "S_10 =") is fine to keep; it is treated as a label.
 - If the student has written NO working (only the question), return "steps": [] and "corrected_steps": [].
 - If there are several questions, use the one the student has worked on most. Ignore crossed-out lines.
 - If there is no maths in the image at all, return "start": "" and "steps": [].

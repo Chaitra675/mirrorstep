@@ -41,7 +41,7 @@ They read the photo, solve the problem, and explain. Research backs up three fai
 | LLM tutors reveal answers too early (MathDial, Macina et al., EMNLP 2023) | The tutor's words come from a fixed decision ladder. The optional translation step has a **leak guard**: if the LLM output contains any number not already in the message, it is thrown away. |
 
 ### The idea: diagnose the *rule*, then let it contradict itself
-Following BUGGY (Brown & Burton, 1978), a student's mistake is usually a consistent **wrong rule**, like `(a+b)² → a² + b²` or "move a term across `=` without changing its sign". `backend/malrules.py` holds 15 such rules for Class 10 topics.
+Following BUGGY (Brown & Burton, 1978), a student's mistake is usually a consistent **wrong rule**, like `(a+b)² → a² + b²` or "move a term across `=` without changing its sign". `backend/malrules.py` holds 18 such rules for Class 10 topics.
 
 When the checker finds the broken line, every rule is **applied to the student's previous (correct) line**. If one reproduces the student's wrong line exactly, that is evidence for *why* it broke, not just *where*.
 
@@ -65,6 +65,16 @@ Support only increases when there is evidence the student is still stuck:
 
 "Teacher view" shows the hidden diagnosis (which rule, which rung).
 
+### "Now you be the teacher": Ravi
+Fixing your own line could be luck. So after the student finishes, MirrorStep offers one more step: a pretend classmate,
+**Ravi**, shows his working on a *new* question, and he has made **the same wrong rule** the student just fixed.
+The student finds Ravi's broken line and corrects it, so they explain the idea to someone else instead of only repairing their own line.
+
+- Each of the 18 wrong rules has a Ravi problem (`backend/ravi.py`). At startup SymPy checks that Ravi's first wrong
+  line is where we say, that the wrong-rule matcher recognises it as the **same** rule, and that our fix is correct.
+- The student can answer "line 2", "the second one", or just write the corrected line straight away.
+- Based on learning-by-teaching and on studying incorrect worked examples, both well-studied ways to make an idea stick.
+
 ### Architecture
 ```
 photo ──► Gemini (transcribe lines + boxes + corrected student solution)   backend/llm.py
@@ -79,6 +89,29 @@ photo ──► Gemini (transcribe lines + boxes + corrected student solution)  
         tutoring ladder (state machine) ──► message ──► optional translate  backend/tutor.py
                                                          (number leak guard)
 ```
+
+### What MirrorStep covers (CBSE Class 10, 2025-26: 14 chapters)
+Every chapter has a sample wrong attempt in the app (pick a chapter chip to try it).
+
+| Chapter | Finds the broken line | Names the wrong rule (+ Ravi) |
+|---|---|---|
+| Real Numbers (HCF × LCM, arithmetic) | ✅ | ✅ dividing vs subtracting |
+| Polynomials (zeroes) | ✅ | ✅ sign of zeroes from factors |
+| Pair of Linear Equations (two variables) | ✅ each line must stay true at the system's solution | ✅ when a step is single-variable (e.g. transposing) |
+| Quadratic Equations | ✅ | ✅ factor signs, −b, 2a, dividing by x |
+| Arithmetic Progressions (aₙ, Sₙ) | ✅ | ✅ n vs (n − 1) in both formulas |
+| Triangles (ratios from BPT / similarity) | ✅ the algebra | generic probe |
+| Coordinate Geometry (distance, section formula) | ✅ | ✅ √ split over + |
+| Introduction to Trigonometry (values, identities) | ✅ degrees understood (sin 30°) | ✅ sin/cos swapped; (a+b)² on trig |
+| Applications of Trigonometry | ✅ once the equation is set up | generic probe |
+| Circles (tangent length) | ✅ | ✅ √ split over − |
+| Areas Related to Circles, Surface Areas & Volumes | ✅ | ✅ squaring as doubling |
+| Statistics (mean calculation) | ✅ the calculation | generic probe |
+| Probability | ✅ the calculation | generic probe |
+
+**Not covered (honest):** written geometry proofs (statements + reasons), reading statistics tables or graphs, and checking
+whether a word problem was *set up* correctly. For word problems, the photo reader writes the correct starting equation,
+and MirrorStep checks the student's working against it.
 
 ### Safety properties (each has a test)
 - A correct answer is never called wrong; a wrong or malformed line is never ticked.
@@ -95,13 +128,15 @@ photo ──► Gemini (transcribe lines + boxes + corrected student solution)  
 
 ### Limitations (honest)
 - The SymPy checker covers algebra, equations, quadratics, AP and arithmetic. Geometry proofs and long word problems fall back to text lines that are not checked.
-- The wrong-rule library is hand-written (15 rules). Unknown mistakes get the generic counterexample probe.
+- The wrong-rule library is hand-written (18 rules). Unknown mistakes get the generic counterexample probe.
 - Reading the student's free-text reply uses a deterministic normaliser + keywords (English, Kannada, Hindi, Hinglish), not an LLM. `tests/test_edge_cases.py` covers ~100 real phrasings ("x=3?", "i think x is 3", "idk", "just tell me the answer", emoji, multi-line replies, prompt-injection text). Unusual phrasing can still be misread; when unsure, the tutor asks the student to rewrite the line rather than ticking or rejecting it.
 
 ### Evaluation
 | Set | Lines | First wrong line found | Rule identified |
 |---|---|---|---|
 | Unit tests (`tests/test_core.py`) | 16 wrong + 3 correct solutions | 16/16, no false alarms on the 3 | 15/15 known rules, 1 unknown slip → generic probe |
+| Chapter samples (`tests/test_samples.py`) | 18 wrong attempts across all 14 Class 10 chapters | right line every time, right rule where one exists, no false alarm on the corrected versions, answer never in the opening message | — |
+| Ravi role reversal (`tests/test_ravi.py`) | 18 Ravi problems + flows | every problem verified at startup; find/fix/decline flows tested | each Ravi mistake = same rule as the student's |
 | Student-reply edge cases (`tests/test_edge_cases.py`) | ~100 phrasings | correct fixes accepted in any format; wrong / malformed maths never accepted; answer never leaked | — |
 | My handwritten photos | _N_ | _?/N_ | _?/N_ |
 
