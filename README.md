@@ -6,7 +6,7 @@ Built for Class 10 students (CBSE, all 14 chapters) as the Seekho AI Intern assi
 
 ![MirrorStep: the broken line is circled in red, and the tutor asks a tiny test question](docs/screenshot.jpeg)
 
-🎥 **Demo video (under 5 min):** ADD LINK HERE
+🎥 **Demo video (under 5 min):** [Watch on YouTube](https://youtu.be/wFls35ckATk)
 
 ---
 
@@ -34,13 +34,11 @@ Open **http://localhost:8000**.
 - **No key yet?** Click any chapter chip (e.g. *Linear Equations*) to try a sample wrong attempt. Samples work without a key.
 - **With a key** (free at [aistudio.google.com/apikey](https://aistudio.google.com/apikey)): upload a photo of your own working, and switch the tutor to Kannada, Hindi, Tamil, Telugu or Malayalam.
 
-Run the tests: `python -m pytest tests -q` (218 tests).
+Run the tests: `python -m pytest tests -q` (232 tests).
 
 ---
 
 ## What it does
-
-<!-- ✍️ Chaitra: rewrite this section in your own words -->
 
 1. **Reads your handwriting.** Each line of your photo is shown back to you so you can fix anything it misread.
 2. **Finds the first broken line.** Every line must mean the same maths as the line above it. The first one that doesn't gets a red circle; everything above it gets a tick.
@@ -48,8 +46,6 @@ Run the tests: `python -m pytest tests -q` (218 tests).
 4. **Lets you fix your own line.** When you rewrite it correctly, you carry on, and finish with a "Fixed it yourself" stamp.
 
 ## The two students
-
-<!-- ✍️ Chaitra: rewrite this section in your own words -->
 
 The assignment asks how the tutor handles a student who gets it quickly and one who stays confused. MirrorStep only gives more help when there is **evidence** the student is still stuck:
 
@@ -61,6 +57,8 @@ The assignment asks how the tutor handles a student who gets it quickly and one 
 The "Hints used" dots show how much help was needed. **Teacher view** shows what the tutor diagnosed (which wrong rule, which help level).
 
 **Then: "now you be the teacher".** After fixing their own line, the student can help a pretend classmate, **Ravi**, who made *the same mistake* on a new question. Finding and fixing someone else's mistake is a good sign the idea really stuck.
+
+**Nothing written yet?** If the photo only has the question, MirrorStep checks each line as the student writes it, with hints that get more concrete each time they say "I don't know", and still never the answer.
 
 ---
 
@@ -107,7 +105,7 @@ Every chapter has a sample wrong attempt in the app.
 
 ## Testing
 
-**218 automated tests, all passing.**
+**232 automated tests, all passing.**
 
 | Test file | What it proves |
 |---|---|
@@ -115,7 +113,7 @@ Every chapter has a sample wrong attempt in the app.
 | `test_samples.py` | Every chapter sample is caught at the right line, its corrected version passes, and the answer never appears in the tutor's first message |
 | `test_ravi.py` | Every Ravi question is checked; find / fix / decline flows work |
 | `test_edge_cases.py` | ~100 real ways students type: `x=3?`, `i think x is 3`, `x=-2 x=4`, `idk`, `just tell me the answer`, Kannada/Hindi replies, emoji, junk |
-| My own handwritten photo | `4x + 3 = 15` with a sign mistake: the red box landed on the right line ✅ |
+| My own handwritten photos | `4x + 3 = 15` with a sign mistake: the red box landed on the right line ✅ · question-only photo: step-by-step checking ✅ |
 
 <details>
 <summary><b>Design notes: research, safety, production, limitations</b></summary>
@@ -137,16 +135,18 @@ Every chapter has a sample wrong attempt in the app.
 - 10-second limit on every check, so nothing hangs; per-IP rate limits; caps on input size.
 - Photos are shrunk in the browser before upload; clear errors for blurry photos, HEIC files, timeouts.
 - Works on phones; keyboard and screen-reader friendly; respects reduced motion.
-- **Next steps:** store sessions in Redis/Postgres, queue and cache photo reading, logins, and a teacher dashboard of the most common wrong rules.
+- **Next steps:** store sessions in Redis/Postgres, queue and cache photo reading, logins, a teacher dashboard of the most common wrong rules, and a "can you simplify 12/4?" nudge before finishing.
 
 ### Limitations
 - 18 hand-written wrong rules; other mistakes get the general test.
 - Student replies are read with rules and keywords (English, Kannada, Hindi, Hinglish), not an LLM. That's predictable, but very unusual phrasing can be misread; when unsure, the tutor asks the student to rewrite the line.
 - Photo reading depends on Gemini; that's why the student confirms each line.
+- Teacher view is a demo toggle; a real version would sit behind a teacher login.
 
 </details>
 
 ## Credits
 
 - [SymPy](https://www.sympy.org) (BSD), [FastAPI](https://fastapi.tiangolo.com), [google-genai](https://github.com/googleapis/python-genai) (Gemini). Fonts: Kalam and Hind by Indian Type Foundry (Google Fonts).
-- Ideas from: Brown & Burton (1978) *Diagnostic models for procedural bugs in basic mathematical skills*; Nath et al. (2025) *FERMAT*; Macina et al. (2023) *MathDial*; Wang et al. (2024) *Bridge*; Zheng et al. (2025) *ProcessBench*; *LLMs cannot spot math errors, even when allowed to peek into the
+- Ideas from: Brown & Burton (1978) *Diagnostic models for procedural bugs in basic mathematical skills*; Nath et al. (2025) *FERMAT*; Macina et al. (2023) *MathDial*; Wang et al. (2024) *Bridge*; Zheng et al. (2025) *ProcessBench*; *LLMs cannot spot math errors, even when allowed to peek into the solution* (2025).
+- Built with help from an AI coding assistant (allowed by the assignment).
