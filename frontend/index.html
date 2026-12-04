@@ -465,14 +465,15 @@ function update(d) {
   hideTyping();
   if (d.message) addMsg('tutor-msg', d.message);
   if (d.steps) renderLines(d.steps, d.highlight, false);
+  if (Array.isArray(d.boxes)) state.boxes = d.boxes;   // the server drops boxes once lines are typed, not read from the photo
   drawBoxes(d.highlight);
   setHints(d.max_support_used || 0);
   if (d.phase === 'finished') {
     $('pageSub').textContent = 'Every line checked.';
     renderLines(d.steps, null, false);
     drawBoxes(null);
-    const s = $('stamp'); s.textContent = (d.max_support_used || 0) >= 4 ? 'Done ✓' : 'Fixed it yourself';
-    if (d.highlight !== null || (d.max_support_used || 0) > 0 || d.steps.some((t, i) => t !== state.original[i])) requestAnimationFrame(() => s.classList.add('show'));
+    const s = $('stamp'); s.textContent = d.stamp || 'Done ✓';
+    if (d.stamp && d.steps.length) requestAnimationFrame(() => s.classList.add('show'));
   }
   if (d.ravi) renderRavi(d.ravi);
   const dg = d.diagnosis || {};

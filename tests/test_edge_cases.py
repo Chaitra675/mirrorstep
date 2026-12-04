@@ -202,3 +202,64 @@ def test_two_roots_written_without_commas(ans):
 def test_system_answer_without_comma():
     s, m = run(({"mode": "system", "start": "x + y = 10; x - y = 4"}, ["x = 7, y = 17"], []), "no", "x = 7 y = 3")
     assert s.phase == "finished", m
+
+
+@pytest.mark.parametrize("ans", ["x=-2 4", "x = -2  4", "x = 4, -2"])
+def test_roots_separated_only_by_a_space(ans):
+    s, m = run(({"mode": "solve", "start": "x^2 - 2x - 8 = 0"}, ["(x + 2)(x - 4) = 0", "x = 2, x = -4"], []), "no", ans)
+    assert s.phase == "finished", m
+
+
+def test_minus_with_space_is_still_subtraction():
+    s, m = run(({"mode": "solve", "start": "x + 7 = 10"}, ["x = 10 + 7"], []), "no", "x = 10 -7")
+    assert s.phase == "finished", m
+
+
+def test_stuck_with_no_working_gets_different_concrete_hints():
+    s = start({"mode": "solve", "start": "4x + 3 = 15"}, ["4x + 3 = 15"])
+    s, m1 = reply(s.id, "I don't know")
+    s, m2 = reply(s.id, "I don't know")
+    assert m1 != m2 and "last correct line" not in m1 and "12" not in m1 + m2 and "3" not in m2.replace("4x + 3", "")
+
+
+def test_box_dropped_for_typed_line_after_question_only_photo():
+    s = start({"mode": "solve", "start": "4x + 3 = 15"}, ["4x + 3 = 15"], [], [[100, 100, 200, 600]])
+    s, m = reply(s.id, "4x = 18")
+    from tutor import public_state
+    st = public_state(s)
+    assert st["highlight"] == 0 and st["boxes"] == []
+
+
+@pytest.mark.parametrize("q", ["4x + 3 = 15", "4x+3=15", "4*x + 3 = 15", "15 = 4x + 3"])
+def test_question_copied_in_any_spacing_is_treated_as_no_working(q):
+    s = start({"mode": "solve", "start": "4*x + 3 = 15"}, [q])
+    assert s.phase == "continue" and "no working yet" in s.log[-1][1]
+
+
+def test_repeated_idk_keeps_escalating_and_fills_hint_dots():
+    s = start({"mode": "solve", "start": "4x + 3 = 15"}, ["4x + 3 = 15"])
+    msgs = [reply(s.id, "I don't know")[1] for _ in range(3)]
+    assert len(set(msgs)) == 3 and "2x + 7 = 13" in msgs[2]
+    from tutor import public_state
+    assert public_state(s)["max_support_used"] == 3
+
+
+def test_real_first_step_is_not_mistaken_for_the_question():
+    s = start({"mode": "solve", "start": "4x + 3 = 15"}, ["4x + 3 = 15", "4x = 12"])
+    assert "haven't reached the final answer" in s.log[-1][1]
+
+
+def test_working_step_by_step_without_a_slip_is_not_called_fixing_a_mistake():
+    from tutor import public_state
+    s = start({"mode": "solve", "start": "4x + 3 = 15"}, ["4x + 3 = 15"])
+    reply(s.id, "I don't know")
+    reply(s.id, "4x = 12")
+    s, m = reply(s.id, "x = 3")
+    assert s.phase == "finished" and "No mistakes" in m and "fixed the mistake" not in m
+    assert public_state(s)["stamp"] == "Solved ✓"
+
+
+def test_real_slip_then_fix_still_gets_fixed_it_yourself():
+    from tutor import public_state
+    s, m = run(LINEAR, "They don't match", "3x = 22 - 7", "x = 5")
+    assert "fixed the mistake yourself" in m and public_state(s)["stamp"] == "Fixed it yourself"

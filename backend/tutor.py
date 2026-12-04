@@ -64,6 +64,7 @@ class Session:
     accepted: list[str] = field(default_factory=list)
     rungs_used: int = 0
     nudged: bool = False
+    stuck_count: int = 0                # 'I don't know' while writing new lines
     offtopic: int = 0
     original: list = field(default_factory=list)   # lines as read from the photo (boxes belong to these)
     trap: Malrule | None = None        # the last wrong rule the student actually hit (for Ravi)
@@ -144,21 +145,39 @@ def reveal_step(s: Session) -> str:
     return "Let's try it together: rewrite only the circled line, one tiny step at a time, and send it to me."
 
 
+def _is_question_line(line: str, start: str, mode: str) -> bool:
+    """Is this line just the question copied out? Compares the unevaluated maths, so spacing,
+    '4x' vs '4*x' and swapped sides don't matter, but '4x = 12' (a real step) is NOT the question."""
+    def forms(text):
+        out = set()
+        try:
+            parts = [parse(p, False) for p in _clean_for_compare(text).split("=")]
+        except Exception:
+            return out
+        if len(parts) == 2:
+            out.add(sp.srepr(parts[0]) + "|" + sp.srepr(parts[1]))
+            out.add(sp.srepr(parts[1]) + "|" + sp.srepr(parts[0]))
+        elif len(parts) == 1:
+            out.add(sp.srepr(parts[0]))
+        return out
+    starts = [p for p in re.split(r"[;\n]", start) if p.strip()] if mode == "system" else [start]
+    mine = forms(line)
+    return bool(mine) and any(mine & forms(st) for st in starts)
+
+
+def _clean_for_compare(text: str) -> str:
+    return normalize_reply(text) if "=" in text else text
+
+
 def _only_question(s: Session) -> bool:
-    """No working yet: nothing written, or every line is just the question copied out
-    (same text, ignoring spaces/case, sides of '=' may be swapped)."""
+    """No working yet: nothing written, or every line is just the question copied out."""
     if not s.steps:
         return True
     start = s.problem.get("start")
     if not start:
         return False
-
-    def key(line):
-        sides = [normalize_reply(p).replace(" ", "") for p in line.split("=")]
-        return frozenset(sides) if len(sides) == 2 else tuple(sides)
-
-    starts = [p for p in re.split(r"[;\n]", start) if p.strip()]
-    return all(any(key(line) == key(st) for st in starts) for line in s.steps)
+    mode = s.problem.get("mode", "solve")
+    return all(_is_question_line(line, start, mode) for line in s.steps)
 
 
 def opening(s: Session) -> str:
@@ -397,6 +416,55 @@ def _unreadable_line(s: Session, new_lines: list[str]) -> str | None:
     return None
 
 
+FIRST_STEP_HINTS = {
+    "solve": ["Start small: what is stuck to the x-term on the left? Do the opposite to BOTH sides to remove it.",
+              "Write the question again, then add, subtract, multiply or divide BOTH sides by the same thing, "
+              "so x gets a little closer to being on its own. Send me that one line.",
+              "Here's the same first step on a different question: 2x + 7 = 13 → 2x = 13 − 7 (the +7 moves across and "
+              "becomes −7). Now do that kind of step on yours."],
+    "system": ["Look at the two equations. Can you add or subtract them so that one letter disappears?",
+               "Line the equations up one under the other and add them. Which letter cancels out? Send me the line you get.",
+               "Here's the same first step on a different pair: x + y = 7 and x − y = 1 → adding them gives 2x = 8. "
+               "Now try it on yours."],
+    "chain": ["Start with the part that has to be done first: a bracket, a power, or a square root. Work out just that part.",
+              "Copy the question and replace ONE part of it with its value. Send me that line.",
+              "Here's the same first step on a different question: (3 + 2)² → 5² (work out the bracket first). "
+              "Now do one step like that on yours."],
+}
+
+
+def _continue_hint(s: Session) -> str:
+    """'I don't know' while writing new lines: a more concrete nudge each time, never the answer."""
+    mode = s.problem.get("mode", "solve")
+    s.stuck_count += 1
+    s.rungs_used = max(s.rungs_used, min(s.stuck_count, 3))          # fill the "Hints used" dots
+    start = s.problem.get("start", "")
+    only_question = not s.accepted or all(_is_question_line(l, start, mode) for l in s.accepted)
+    hints = FIRST_STEP_HINTS.get(mode, FIRST_STEP_HINTS["chain"])
+    if only_question:
+        return hints[min(s.stuck_count, len(hints)) - 1]
+    last = s.accepted[-1]
+    if s.stuck_count == 1:
+        return f"You're close. Your last correct line is:\n\n    {last}\n\nDo just one small step from it and send me the new line."
+    if s.stuck_count == 2:
+        return (f"Look at {last}. Which single operation (add, subtract, multiply, divide, expand) brings you closer "
+                "to the answer? Write the line after you do just that.")
+    return hints[-1]
+
+
+def _ever_slipped(s: Session) -> bool:
+    """Was a wrong line ever circled in this session (as opposed to just working step by step)?"""
+    return any("I've circled line" in m or "has a new slip" in m for who, m in s.log if who == "tutor")
+
+
+def _stamp(s: Session) -> str:
+    if s.phase != "finished":
+        return ""
+    if not _ever_slipped(s):
+        return "Solved ✓"
+    return "Done ✓" if s.rungs_used >= 4 else "Fixed it yourself"
+
+
 def _check_continue(s: Session, new_lines: list[str], praise: str = "") -> str:
     new_lines = [l for l in new_lines if l.strip()]
     bad = _unreadable_line(s, new_lines)
@@ -421,7 +489,10 @@ def _check_continue(s: Session, new_lines: list[str], praise: str = "") -> str:
     if d.final_correct and _finished_form(s):
         s.phase = "finished"
         bug = f" The trap was: you {s.rule.student_words}. Watch for it next time." if s.rule else ""
-        if s.rungs_used >= 4:
+        had_slip = s.original != s.accepted and _ever_slipped(s)
+        if not had_slip:
+            head = "🎉 Solved, and every line checks out. No mistakes along the way!"
+        elif s.rungs_used >= 4:
             head = "✓ Done, and every line checks out. This one needed a bit of help, and that's completely fine."
         else:
             head = "🎉 Done, and every line checks out. You found and fixed the mistake yourself."
@@ -492,7 +563,7 @@ def reply(sid: str, text: str) -> tuple[Session, str]:
         if c["math"]:
             msg = _check_continue(s, c["math"])
         elif c["stuck"]:
-            msg = "You're close. Look at your last correct line and do just one small step from it."
+            msg = _continue_hint(s)
         else:
             msg = "Send me your next line of working (for example, the next equation you'd write)."
 
@@ -563,6 +634,7 @@ def public_state(s: Session) -> dict:
         },
         "steps": s.accepted if s.phase in ("continue", "finished") and s.accepted else s.steps,
         "boxes": s.boxes,
+        "stamp": _stamp(s),
         "can_reply": s.phase != "finished" or s.ravi_state in ("offered", "find", "fix"),
         "quick": _quick(s),
         "ravi": _ravi_card(s),

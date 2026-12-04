@@ -128,8 +128,8 @@ def _expand_pm(text: str) -> list[str]:
 def _try_answer(raw: str) -> tuple[sp.Symbol, set] | None:
     """'x = 2 or x = 3' / 'x = 2, 3' / 'x = (5 ± 1)/2' -> (x, {2, 3}). Values must be numbers."""
     s = raw.replace(" or ", ",").replace(" and ", ",").replace(";", ",")
-    s = re.sub(r"(\d)\s+(\d)", r"\1, \2", s)   # x = -2 4 -> x = -2, 4
     s = re.sub(r"([0-9a-z)])\s+([a-z]\s*=)", r"\1, \2", s)      # 'x=-2 x=4' -> 'x=-2, x=4'
+    s = re.sub(r"(\d)\s+(\d)", r"\1, \2", s)                 # x = -2 4 -> x = -2, 4
 
     var, values = None, set()
     for part in [p for p in s.split(",") if p.strip()]:
