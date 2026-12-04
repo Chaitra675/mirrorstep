@@ -26,6 +26,7 @@ def split_start(start: str) -> list[str]:
 def parse_eqs(text: str) -> list[tuple]:
     """'x = 7, y = 3' -> [(x,7),(y,3)] ; 'y = 10 - 7 = 3' -> [(y,10-7),(10-7,3)] ; '2x + y = 5' -> [(2x+y, 5)]"""
     out = []
+    text = re.sub(r"([0-9a-z)])\s+([a-z]\s*=)", r"\1, \2", text)   # 'x = 7 y = 3' -> 'x = 7, y = 3'
     for piece in re.split(r",|;|\band\b|\bor\b", text):
         if "=" not in piece:
             continue

@@ -190,3 +190,15 @@ def test_only_expression_question_for_expand():
     assert s.phase == "continue"
     s, m = reply(s.id, "= x^2 + 9")
     assert s.phase == "probe"
+
+
+@pytest.mark.parametrize("ans", ["x=-2 x=4", "x = -2  x = 4", "x=4 x=-2", "x = -2, x = 4", "x=-2 or x=4", "x = -2 and 4"])
+def test_two_roots_written_without_commas(ans):
+    """Regression: 'x=-2 x=4' (space, no comma) was rejected although correct."""
+    s, m = run(({"mode": "solve", "start": "x^2 - 2x - 8 = 0"}, ["(x + 2)(x - 4) = 0", "x = 2, x = -4"], []), "no", ans)
+    assert s.phase == "finished", m
+
+
+def test_system_answer_without_comma():
+    s, m = run(({"mode": "system", "start": "x + y = 10; x - y = 4"}, ["x = 7, y = 17"], []), "no", "x = 7 y = 3")
+    assert s.phase == "finished", m

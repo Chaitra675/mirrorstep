@@ -183,6 +183,21 @@ def diagnose(problem: dict, raw_steps: list[str]) -> Diagnosis:
         states.append(cur_last)
         if cur_first is None:
             continue
+        # A side calculation while solving ('D = 49 - 48 = 1', 'b^2 - 4ac = 1'): check the arithmetic inside
+        # the line, but it must not replace the equation we are tracking, or later slips would be compared
+        # against a number and slip through.
+        if mode == "solve" and st.kind == "chain" and prev is not None and prev[0] == "set":
+            # 'b^2 - 4ac' is the formula being quoted, not a value: only compare the numeric parts
+            nums = [(e, u) for e, u in zip(st.chain, st.chain_u) if not e.free_symbols]
+            for j in range(1, len(nums)):
+                a, b = ("expr", nums[j - 1][0]), ("expr", nums[j][0])
+                if not same(a, b):
+                    d = Diagnosis(i, steps, states, a, b, counterexample(a, b), False, unchecked,
+                                  "the two sides of this line are not equal", nums[j - 1][1], var)
+                    d.wrong_u = nums[j][1]
+                    return d
+            states[-1] = prev
+            continue
         # 1) transition from the line above
         if prev is not None and not same(prev, cur_first):
             d = Diagnosis(i, steps, states, prev, cur_first, counterexample(prev, cur_first),

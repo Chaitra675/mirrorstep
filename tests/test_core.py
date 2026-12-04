@@ -57,3 +57,12 @@ def test_trailing_punctuation_in_student_reply():
     d = diagnose({"mode": "solve", "start": "4x = 12"}, ["x = 2"])
     for reply in ("x=3?", "x = 3!", "x=3."):
         assert check_redo(d.prev_state, reply, "solve", d.var)
+
+
+
+def test_side_calculation_does_not_hide_a_later_slip():
+    """Regression: after 'D = 49 - 48 = 1', a wrong root line used to be compared with the number 1 and missed."""
+    P = {"mode": "solve", "start": "x^2 - 7x + 12 = 0"}
+    assert diagnose(P, ["D = 49 - 48 = 1", "x = (7 ± 3)/2", "x = 5, x = 2"]).first_wrong == 1
+    assert diagnose(P, ["D = 49 - 48 = 2", "x = (7 ± 1)/2"]).first_wrong == 0          # wrong discriminant
+    assert diagnose(P, ["D = 49 - 48 = 1", "x = (7 ± 1)/2", "x = 4, x = 3"]).first_wrong is None

@@ -118,7 +118,7 @@ def config():
 
 @app.get("/api/samples")
 def samples():
-    return json.loads((ROOT / "samples" / "samples.json").read_text())
+    return json.loads((ROOT / "samples" / "samples.json").read_text(encoding="utf-8"))  # explicit: Windows defaults to cp1252
 
 
 app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")

@@ -128,6 +128,9 @@ def _expand_pm(text: str) -> list[str]:
 def _try_answer(raw: str) -> tuple[sp.Symbol, set] | None:
     """'x = 2 or x = 3' / 'x = 2, 3' / 'x = (5 ± 1)/2' -> (x, {2, 3}). Values must be numbers."""
     s = raw.replace(" or ", ",").replace(" and ", ",").replace(";", ",")
+    s = re.sub(r"(\d)\s+(\d)", r"\1, \2", s)   # x = -2 4 -> x = -2, 4
+    s = re.sub(r"([0-9a-z)])\s+([a-z]\s*=)", r"\1, \2", s)      # 'x=-2 x=4' -> 'x=-2, x=4'
+
     var, values = None, set()
     for part in [p for p in s.split(",") if p.strip()]:
         m = _ANSWER_PART.match(_clean(part)) if "=" in part else None
@@ -183,6 +186,8 @@ def parse_step(raw: str, mode: str) -> Step:
             parts = parts[1:]
         exprs = [parse(p) for p in parts]
         exprs_u = [parse(p, False) for p in parts]
+        if not all(isinstance(e, sp.Basic) for e in exprs + exprs_u):   # 'a = 1, b = -7' -> tuples: not one expression
+            raise ValueError("list of values, not a single expression")
         # "a_10 = 3 + 9*4" : a lone label on the left is not maths to check
         if len(exprs) > 1 and isinstance(exprs[0], sp.Symbol) and "_" in exprs[0].name:
             exprs, exprs_u = exprs[1:], exprs_u[1:]
